@@ -57,6 +57,7 @@ typedef enum AT_ERRNO_E_{
         AT_UNSUPPORTED_BAND,
         AT_EMPTY,       /* return EM */
         AT_NO_STATUS,  /*return "" */
+        AT_MESH_NOT_ATTACHED,  /* return NA; mesh: has an address but no parent right now */
 }AT_ERRNO_E;
 
 typedef struct _stParam

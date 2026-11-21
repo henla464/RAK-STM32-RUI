@@ -104,13 +104,14 @@ const char *atcmd_err_tbl[] =
 	"BU",       /* BUSY */
 	"AT_TEST_PARAM_OVERFLOW",
 	"AT_NO_CLASSB_ENABLE",
-	"NN",       /* NO_NETWORK_JOINED -- short like BU; mesh: no address / no parent */
+	"NN",       /* NO_NETWORK_JOINED -- no address at all */
 	"AT_RX_ERROR",
 	"AT_MODE_NO_SUPPORT",
 	"AT_COMMAND_NOT_FOUND",
 	"AT_UNSUPPORTED_BAND",
     "EM", /* nothing to return*/
     "",
+    "NA",       /* MESH_NOT_ATTACHED -- short like BU/NN/EM; has an address, no parent */
 };
 
 at_cmd_info atcmd_info_tbl[] =
