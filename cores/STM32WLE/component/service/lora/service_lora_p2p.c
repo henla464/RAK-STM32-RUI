@@ -190,6 +190,21 @@ static void OnTxTimeout(void)
         udrv_serial_log_printf("%s\r\n", __func__);
     }
     udrv_powersave_wake_unlock();
+
+    /* Mirrors OnTxDone(): a send that times out instead of completing still
+     * leaves the radio in the Standby() service_lora_p2p_send() entered
+     * before the attempt. Without restarting Rx here too, continue-compatible
+     * mode (65533) stays deaf -- not just mute -- until some *later* send
+     * happens to succeed, since nothing else ever re-arms it. */
+    if (lora_p2p_status.isContinue_compatible_tx == true)
+    {
+        lora_p2p_status.isRadioBusy = true;
+        Radio.Standby();
+        if (service_nvm_get_rxgain_from_nvm())
+            Radio.RxBoosted(0);
+        else
+            Radio.Rx(0);
+    }
 }
 
 static void OnRxTimeout(void)
