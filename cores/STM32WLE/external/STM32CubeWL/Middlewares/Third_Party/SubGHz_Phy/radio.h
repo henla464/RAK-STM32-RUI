@@ -103,6 +103,26 @@ typedef struct
      */
     void    ( *RxError )( void );
     /*!
+     * \brief Rx Error callback prototype, with the payload attached.
+     *
+     * Optional (NULL by default): when set it replaces RxError on a PHY CRC
+     * failure and hands over the bytes anyway, so a consumer with its own ECC
+     * can try to recover the frame. The header is untrusted -- the CRC that
+     * would have vouched for it is what failed.
+     *
+     * Must stay at this offset in every copy of RadioEvents_t in the tree:
+     * radio.c resolves "radio.h" to this file while its consumers resolve it
+     * to LoRaMac-node-4.7.0/src/radio/radio.h.
+     *
+     * \param [IN] payload Received buffer pointer
+     * \param [IN] size    Received buffer size
+     * \param [IN] rssi    RSSI value computed while receiving the frame [dBm]
+     * \param [IN] LoraSnr_FskCfo
+     *                     FSK : Carrier Frequency Offset in kHz
+     *                     LoRa: SNR value in dB
+     */
+    void    ( *RxErrorWithData )( uint8_t *payload, uint16_t size, int16_t rssi, int8_t LoraSnr_FskCfo );
+    /*!
      * \brief  FHSS Change Channel callback prototype.
      *
      * \param [IN] currentChannel   Index number of the current channel

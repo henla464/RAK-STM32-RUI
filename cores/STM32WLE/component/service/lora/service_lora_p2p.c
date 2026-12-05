@@ -42,6 +42,12 @@ void (*service_lora_p2p_recv_callback)(rui_lora_p2p_recv_t recv_data_pkg);
 /* Radio events function pointer */
 static RadioEvents_t RadioEvents;
 
+/* Paired with the same assertion in radio.c, which sees a different copy of
+ * RadioEvents_t (STM32CubeWL's) than this file does. RxErrorWithData must land
+ * at the same offset in both or the driver would call the wrong member. */
+_Static_assert( offsetof( RadioEvents_t, RxErrorWithData ) == 5 * sizeof( void ( * )( void ) ),
+                "RadioEvents_t.RxErrorWithData offset disagrees with the radio driver's radio.h" );
+
 LORA_P2P_STATUS_ST lora_p2p_status = {
     .isRxCancel = false,
     .isRadioBusy = false,
@@ -264,6 +270,54 @@ static void OnRxError(void)
     }
 }
 
+/* Same event as OnRxError(), but the radio driver handed us the bytes it used
+ * to throw away. Body deliberately mirrors OnRxError() -- the only addition is
+ * populating Buffer/BufferSize/Rssi/Snr -- so a CRC error keeps behaving
+ * exactly as before apart from carrying data.
+ * ponytail: crypto is deliberately NOT applied. A corrupt ciphertext decrypts
+ * to garbage and PKCS7Cutting() takes its length from the last plaintext byte,
+ * so the "recovered" size would be garbage too. Raw bytes are delivered
+ * instead; decrypt here only once an ECC runs before the cipher. */
+static void OnRxErrorWithData(uint8_t *payload, uint16_t size, int16_t rssi, int8_t snr)
+{
+    lora_p2p_status.isRadioBusy = false;
+    lora_p2p_status.isContinue = false;
+
+    LORA_P2P_DEBUG("%s\r\n", __func__);
+
+    if (size > sizeof(lora_p2p_buf))
+        size = sizeof(lora_p2p_buf);
+    memcpy(lora_p2p_buf, payload, size);
+
+    recv_data_pkg.Rssi = rssi;
+    recv_data_pkg.Snr = snr;
+    recv_data_pkg.BufferSize = size;
+    recv_data_pkg.Buffer = lora_p2p_buf;
+    recv_data_pkg.Status = LORA_P2P_RXERROR;
+
+    if((*service_lora_p2p_recv_callback)!=NULL)
+    {
+        (*service_lora_p2p_recv_callback)(recv_data_pkg);
+    } else {
+        /* Unchanged AT output: the payload goes only to a registered callback,
+         * so an AT host's parser sees exactly what it saw before. */
+        if (SERVICE_LORA_P2P == service_lora_p2p_get_nwm())
+            udrv_serial_log_printf("+EVT:RXP2P RECEIVE ERROR\r\n");
+        else
+            udrv_serial_log_printf("+EVT:RXFSK RECEIVE ERROR\r\n");
+    }
+
+    if(lora_p2p_status.isContinue_no_exit || lora_p2p_status.isContinue_compatible_tx )
+    {
+        return;
+    }
+    else
+    {
+        Radio.Standby();
+        udrv_powersave_wake_unlock();
+    }
+}
+
 static void OnCadDone(bool channelActivityDetected)
 {
     if ((*service_lora_p2p_send_CAD_callback)!=NULL)
@@ -398,6 +452,10 @@ int32_t service_lora_p2p_init(void)
     RadioEvents.TxTimeout = OnTxTimeout;
     RadioEvents.RxTimeout = OnRxTimeout;
     RadioEvents.RxError = OnRxError;
+    /* Preferred over RxError when the driver has a payload to hand over; the
+     * bare RxError above stays registered for the paths that still raise it
+     * without one (radio_fw.c's FSK long-packet decoder). */
+    RadioEvents.RxErrorWithData = OnRxErrorWithData;
     RadioEvents.CadDone = OnCadDone;
 
     Radio.Init(&RadioEvents);

@@ -32,6 +32,7 @@
   */
 /* Includes ------------------------------------------------------------------*/
 #include <math.h>
+#include <stddef.h>
 #include "timer.h"
 #include "../radio.h"
 #include "radio_fw.h"
@@ -43,6 +44,16 @@
 
 extern bool udrv_powersave_in_sleep;
 static udrv_system_event_t rui_lora_event = {.request = UDRV_SYS_EVT_OP_LORAWAN, .p_context = NULL};
+
+/* This file is the only one that resolves "radio.h" to SubGHz_Phy/radio.h; its
+ * consumers resolve it to LoRaMac-node-4.7.0/src/radio/radio.h, a second,
+ * divergent copy of RadioEvents_t (it appends GnssDone/WifiDone). The callbacks
+ * are called through a pointer to the *consumer's* struct, so a member added at
+ * different offsets in the two copies would alias. The same assertion sits in
+ * service_lora_p2p.c: move RxErrorWithData in one header only and that file
+ * fails to build. */
+_Static_assert( offsetof( RadioEvents_t, RxErrorWithData ) == 5 * sizeof( void ( * )( void ) ),
+                "RadioEvents_t.RxErrorWithData offset disagrees with the consumers' radio.h" );
 
 /* Private typedef -----------------------------------------------------------*/
 /* ST_WORKAROUND_BEGIN: Replace global variables by typedef struct */
@@ -1742,7 +1753,26 @@ static void RadioIrqProcess( void )
             //!< Update operating mode state to a value lower than \ref MODE_STDBY_XOSC
             SUBGRF_SetStandby( STDBY_RC );
         }
-        if( ( RadioEvents != NULL ) && ( RadioEvents->RxError ) )
+        /* A PHY CRC failure used to end here without ever reading the FIFO, so
+         * the bytes never left the chip. A consumer with its own ECC can often
+         * still recover the frame, so hand them over when one asked for them --
+         * only then, to leave the RxError-only consumers' timing untouched. */
+        if( ( RadioEvents != NULL ) && ( RadioEvents->RxErrorWithData != NULL ) )
+        {
+            SUBGRF_GetPayload( RadioBuffer, &size , 255 );
+            SUBGRF_GetPacketStatus( &(SubgRf.PacketStatus) );
+            switch ( SubgRf.PacketStatus.packetType )
+            {
+            case PACKET_TYPE_LORA:
+                RadioEvents->RxErrorWithData( RadioBuffer, size, SubgRf.PacketStatus.Params.LoRa.RssiPkt, SubgRf.PacketStatus.Params.LoRa.SnrPkt );
+                break;
+            default:
+                SUBGRF_GetCFO( SubgRf.ModulationParams.Params.Gfsk.BitRate, &cfo );
+                RadioEvents->RxErrorWithData( RadioBuffer, size, SubgRf.PacketStatus.Params.Gfsk.RssiAvg, (int8_t) DIVR(cfo, 1000) );
+                break;
+            }
+        }
+        else if( ( RadioEvents != NULL ) && ( RadioEvents->RxError ) )
         {
             RadioEvents->RxError( );
         }
